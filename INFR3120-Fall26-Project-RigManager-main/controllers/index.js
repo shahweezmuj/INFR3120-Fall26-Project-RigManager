@@ -1,167 +1,13 @@
+// SOURCE: Derived from part 1 code, CRUD_Part-1,
+//
 
 const express = require("express");
-const fs = require("fs");
-const path = require("path");
-
+const passport = require("passport");
 const router = express.Router();
-const dataFile = path.join(__dirname, "..", "data", "inventory.json");
 
-// Read inventory and build data
-function readData() {
-  try {
-    const data = JSON.parse(fs.readFileSync(dataFile, "utf8"));
-
-    if (!Array.isArray(data.items)) data.items = [];
-    if (!Array.isArray(data.builds)) data.builds = [];
-
-    return data;
-  } catch (error) {
-    return { items: [], builds: [] };
-  }
-}
-
-// Save data
-function saveData(data) {
-  fs.writeFileSync(dataFile, JSON.stringify(data, null, 2));
-}
-
-// Find an inventory item belonging to a saved build part
-function findInventoryPart(data, part) {
-  if (part.inventoryItemId) {
-    const exactMatch = data.items.find(
-      item => item.id === part.inventoryItemId
-    );
-
-    if (exactMatch) return exactMatch;
-  }
-
-  // Fallback for builds created before inventory IDs were saved
-  return data.items.find(
-    item =>
-      item.name === part.name &&
-      item.category === part.category
-  );
-}
-
-// Restore components to inventory
-function restoreBuildParts(data, build) {
-  build.parts.forEach((part, index) => {
-    let inventoryItem = findInventoryPart(data, part);
-
-    if (inventoryItem) {
-      inventoryItem.quantity = Number(inventoryItem.quantity) + 1;
-    } else {
-      data.items.push({
-        id: part.inventoryItemId ||
-          `returned-${build.id}-${index}`,
-        name: part.name,
-        category: part.category,
-        cost: Number(part.cost),
-        quantity: 1,
-        condition: "Used"
-      });
-    }
-  });
-}
-
-// Dashboard
-router.get("/", (req, res) => {
-  const data = readData();
-
-  const totalUnits = data.items.reduce(
-    (sum, item) => sum + Number(item.quantity),
-    0
-  );
-
-  const inventoryValue = data.items.reduce(
-    (sum, item) =>
-      sum + Number(item.cost) * Number(item.quantity),
-    0
-  );
-
-  // Sold builds use actual profit.
-  // In-stock builds use estimated profit.
-  // Returned builds are excluded.
-  const estimatedProfit = data.builds.reduce((sum, build) => {
-    const status = build.status || "In Stock";
-
-    if (status === "Returned") {
-      return sum;
-    }
-
-    if (status === "Sold") {
-      return sum + Number(build.actualProfit || 0);
-    }
-
-    return sum + Number(build.profit || 0);
-  }, 0);
-
-  res.render("index", {
-    title: "Dashboard",
-    items: data.items,
-    builds: data.builds,
-    totalUnits,
-    inventoryValue: inventoryValue.toFixed(2),
-    estimatedProfit: estimatedProfit.toFixed(2),
-    message: req.query.message || ""
-  });
-});
-
-// Add inventory item
-router.post("/inventory/add", (req, res) => {
-  const { name, category, cost, quantity, condition } = req.body;
-
-  const price = Number(cost);
-  const qty = Number(quantity);
-
-  if (
-    !name ||
-    !category ||
-    !Number.isFinite(price) ||
-    price < 0 ||
-    !Number.isInteger(qty) ||
-    qty < 1
-  ) {
-    return res.redirect(
-      "/?message=" +
-      encodeURIComponent("Enter valid component details.")
-    );
-  }
-
-  const data = readData();
-
-  data.items.push({
-    id: Date.now().toString(),
-    name: name.trim(),
-    category,
-    cost: price,
-    quantity: qty,
-    condition: condition || "Used"
-  });
-
-  saveData(data);
-
-  res.redirect(
-    "/?message=" +
-    encodeURIComponent("Inventory item added.")
-  );
-});
-
-// Delete inventory item
-router.post("/inventory/:id/delete", (req, res) => {
-  const data = readData();
-
-  data.items = data.items.filter(
-    item => item.id !== req.params.id
-  );
-
-  saveData(data);
-
-  res.redirect(
-    "/?message=" +
-    encodeURIComponent("Inventory item removed.")
-  );
-});
+const Item = require("../models/item");
+const Build = require("../models/build");
+const User = require("../models/user");
 
 // Available component categories
 const categories = [
@@ -175,268 +21,389 @@ const categories = [
   "Cooler"
 ];
 
-// Open build planner
-router.get("/builds/new", (req, res) => {
-  res.render("build", {
-    title: "Build Planner",
-    items: readData().items,
-    categories,
-    error: ""
+// AUTHORIZATION GUARD MIDDLEWARE
+function requireAuth(req, res, next) {
+  if (!req.isAuthenticated()) {
+    req.flash("error", "You must be logged in to perform this action.");
+    return res.redirect("/login");
+  }
+  next();
+}
+
+// AUTHENTICATION ROUTES
+
+// GET: Display Login Form
+router.get("/login", (req, res) => {
+  if (req.isAuthenticated()) return res.redirect("/");
+  res.render("auth/login", {
+    title: "Login",
+    messages: req.flash("error")
   });
 });
 
-// Create and save a PC build
-router.post("/builds", (req, res) => {
-  const data = readData();
-  const selected = [];
+// POST: Process Login
+router.post("/login", (req, res, next) => {
+  passport.authenticate("local", (err, user, info) => {
+    if (err) return next(err);
+    if (!user) {
+      req.flash("error", "Authentication Error: Invalid username or password.");
+      return res.redirect("/login");
+    }
+    req.login(user, (err) => {
+      if (err) return next(err);
+      return res.redirect("/");
+    });
+  })(req, res, next);
+});
 
-  for (const category of categories) {
-    const id = req.body[category];
+// GET: Display Registration Form
+router.get("/register", (req, res) => {
+  if (req.isAuthenticated()) return res.redirect("/");
+  res.render("auth/register", {
+    title: "Register",
+    messages: req.flash("registerMessage")
+  });
+});
 
-    if (!id) continue;
+// POST: Process Registration
+router.post("/register", async (req, res) => {
+  try {
+    const newUser = new User({
+      username: req.body.username,
+      email: req.body.email || "",
+      displayName: req.body.displayName || req.body.username
+    });
 
-    const part = data.items.find(
-      item =>
-        item.id === id &&
-        item.category === category &&
-        Number(item.quantity) > 0
+    await User.register(newUser, req.body.password);
+
+    passport.authenticate("local")(req, res, () => {
+      res.redirect("/");
+    });
+  } catch (err) {
+    console.error("Registration Error:", err);
+    if (err.name === "UserExistsError") {
+      req.flash("registerMessage", "User already exists!");
+    } else {
+      req.flash("registerMessage", "Registration Error: Please try again.");
+    }
+    res.redirect("/register");
+  }
+});
+
+// GET: Process Logout
+router.get("/logout", (req, res, next) => {
+  req.logout((err) => {
+    if (err) return next(err);
+    res.redirect("/");
+  });
+});
+
+// DASHBOARD & READ ROUTES (Public Access)
+
+// GET: Dashboard & Inventory Overview
+router.get("/", async (req, res) => {
+  try {
+    const items = await Item.find().sort({ createdAt: -1 });
+    const builds = await Build.find().sort({ createdAt: -1 });
+
+    const totalUnits = items.reduce(
+      (sum, item) => sum + Number(item.quantity),
+      0
     );
 
-    if (part) {
-      selected.push(part);
+    const inventoryValue = items.reduce(
+      (sum, item) => sum + Number(item.cost) * Number(item.quantity),
+      0
+    );
+
+    // Calculate estimated/actual build profit
+    const estimatedProfit = builds.reduce((sum, build) => {
+      const status = build.status || "In Stock";
+
+      if (status === "Returned") return sum;
+
+      if (status === "Sold") {
+        const actualProfit = build.actualSalePrice !== null && build.actualSalePrice !== undefined
+          ? Number(build.actualSalePrice) - Number(build.cost)
+          : 0;
+        return sum + actualProfit;
+      }
+
+      return sum + (Number(build.askingPrice) - Number(build.cost));
+    }, 0);
+
+    res.render("index", {
+      title: "Dashboard",
+      items,
+      builds,
+      totalUnits,
+      inventoryValue: inventoryValue.toFixed(2),
+      estimatedProfit: estimatedProfit.toFixed(2),
+      message: req.query.message || ""
+    });
+  } catch (err) {
+    console.error("Dashboard Error:", err);
+    res.status(500).render("error", {
+      title: "Server Error",
+      message: "Unable to load dashboard data."
+    });
+  }
+});
+
+// INVENTORY CRUD (Protected Actions)
+
+// POST: Add Inventory Item (Protected)
+router.post("/inventory/add", requireAuth, async (req, res) => {
+  try {
+    const { name, category, cost, quantity, condition } = req.body;
+    const price = Number(cost);
+    const qty = Number(quantity);
+
+    if (
+      !name ||
+      !category ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !Number.isInteger(qty) ||
+      qty < 1
+    ) {
+      return res.redirect(
+        "/?message=" + encodeURIComponent("Enter valid component details.")
+      );
     }
-  }
 
-  if (selected.length < 2) {
-    return res.render("build", {
-      title: "Build Planner",
-      items: data.items,
-      categories,
-      error: "Select at least two available components."
+    await Item.create({
+      name: name.trim(),
+      category,
+      cost: price,
+      quantity: qty,
+      condition: condition || "Used"
     });
+
+    res.redirect("/?message=" + encodeURIComponent("Inventory item added."));
+  } catch (err) {
+    console.error("Add Item Error:", err);
+    res.redirect("/?message=" + encodeURIComponent("Error adding inventory item."));
   }
+});
 
-  const cost = selected.reduce(
-    (sum, part) => sum + Number(part.cost),
-    0
-  );
+// POST: Delete Inventory Item (Protected)
+router.post("/inventory/:id/delete", requireAuth, async (req, res) => {
+  try {
+    await Item.findByIdAndDelete(req.params.id);
+    res.redirect("/?message=" + encodeURIComponent("Inventory item removed."));
+  } catch (err) {
+    console.error("Delete Item Error:", err);
+    res.redirect("/?message=" + encodeURIComponent("Error removing inventory item."));
+  }
+});
 
-  const askingPrice = Number(req.body.askingPrice);
+// PC BUILD PLANNER & CRUD (Protected Actions)
 
-  if (
-    !Number.isFinite(askingPrice) ||
-    askingPrice < 0
-  ) {
-    return res.render("build", {
+// GET: Open Build Planner (Protected)
+router.get("/builds/new", requireAuth, async (req, res) => {
+  try {
+    const items = await Item.find({ quantity: { $gt: 0 } });
+    res.render("build", {
       title: "Build Planner",
-      items: data.items,
+      items,
       categories,
-      error: "Enter a valid estimated selling price."
+      error: ""
     });
+  } catch (err) {
+    console.error("Build Planner Error:", err);
+    res.redirect("/");
   }
+});
 
-  // Save the selected components and their original inventory IDs
-  const build = {
-    id: Date.now().toString(),
-    name: (req.body.buildName || "Custom PC").trim(),
+// POST: Create and Save a PC Build (Protected)
+router.post("/builds", requireAuth, async (req, res) => {
+  try {
+    const itemsInStock = await Item.find({ quantity: { $gt: 0 } });
+    const selectedParts = [];
 
-    parts: selected.map(part => ({
-      inventoryItemId: part.id,
+    for (const category of categories) {
+      const selectedId = req.body[category];
+      if (!selectedId) continue;
+
+      const part = itemsInStock.find(item => item._id.toString() === selectedId);
+      if (part) {
+        selectedParts.push(part);
+      }
+    }
+
+    if (selectedParts.length < 2) {
+      return res.render("build", {
+        title: "Build Planner",
+        items: itemsInStock,
+        categories,
+        error: "Select at least two available components."
+      });
+    }
+
+    const totalCost = selectedParts.reduce(
+      (sum, part) => sum + Number(part.cost),
+      0
+    );
+    const askingPrice = Number(req.body.askingPrice);
+
+    if (!Number.isFinite(askingPrice) || askingPrice < 0) {
+      return res.render("build", {
+        title: "Build Planner",
+        items: itemsInStock,
+        categories,
+        error: "Enter a valid estimated selling price."
+      });
+    }
+
+    // Prepare Parts Array
+    const partsArray = selectedParts.map(part => ({
+      inventoryItemId: part._id.toString(),
       name: part.name,
       category: part.category,
       cost: Number(part.cost)
-    })),
+    }));
 
-    cost: Number(cost.toFixed(2)),
-    askingPrice: Number(askingPrice.toFixed(2)),
-
-    profit: Number((askingPrice - cost).toFixed(2)),
-
-    margin: askingPrice > 0
-      ? Number(
-          (((askingPrice - cost) / askingPrice) * 100).toFixed(1)
-        )
-      : 0,
-
-    status: "In Stock",
-    actualSalePrice: null,
-    actualProfit: null,
-    componentsReturned: false
-  };
-
-  // Deduct one unit of each selected component
-  selected.forEach(part => {
-    const stockPart = data.items.find(
-      item => item.id === part.id
-    );
-
-    if (stockPart) {
-      stockPart.quantity = Number(stockPart.quantity) - 1;
-    }
-  });
-
-  // Remove components that are now out of stock
-  data.items = data.items.filter(
-    item => Number(item.quantity) > 0
-  );
-
-  data.builds.unshift(build);
-
-  saveData(data);
-
-  res.redirect("/builds/" + build.id);
-});
-
-// Update build status and actual sale price
-router.post("/builds/:id/update", (req, res) => {
-  const data = readData();
-
-  const build = data.builds.find(
-    item => item.id === req.params.id
-  );
-
-  if (!build) {
-    return res.redirect("/");
-  }
-
-  const status = req.body.status;
-
-  const allowedStatuses = [
-    "In Stock",
-    "Sold",
-    "Returned"
-  ];
-
-  if (!allowedStatuses.includes(status)) {
-    return res.redirect("/");
-  }
-
-  let actualSalePrice = null;
-
-  if (status === "Sold") {
-    actualSalePrice = Number(req.body.actualSalePrice);
-
-    if (
-      req.body.actualSalePrice === "" ||
-      !Number.isFinite(actualSalePrice) ||
-      actualSalePrice < 0
-    ) {
-      return res.redirect(
-        "/?message=" +
-        encodeURIComponent("Enter a valid actual sale price.")
-      );
-    }
-  }
-
-  const wasReturned = build.componentsReturned === true;
-  const willBeReturned = status === "Returned";
-
-  // Restore components when a build is marked Returned
-  if (!wasReturned && willBeReturned) {
-    restoreBuildParts(data, build);
-  }
-
-  // If a returned PC goes back into stock or is sold again,
-  // deduct its components from inventory again.
-  if (wasReturned && !willBeReturned) {
-    const matchingParts = [];
-
-    for (const part of build.parts) {
-      const inventoryItem = findInventoryPart(data, part);
-
-      if (
-        !inventoryItem ||
-        Number(inventoryItem.quantity) < 1
-      ) {
-        return res.redirect(
-          "/?message=" +
-          encodeURIComponent(
-            "Not enough inventory to reactivate this build."
-          )
-        );
-      }
-
-      matchingParts.push(inventoryItem);
-    }
-
-    matchingParts.forEach(item => {
-      item.quantity = Number(item.quantity) - 1;
+    const newBuild = await Build.create({
+      name: (req.body.buildName || "Custom PC").trim(),
+      parts: partsArray,
+      cost: Number(totalCost.toFixed(2)),
+      askingPrice: Number(askingPrice.toFixed(2)),
+      status: "In Stock"
     });
 
-    data.items = data.items.filter(
-      item => Number(item.quantity) > 0
-    );
+    // Deduct stock quantity for selected items
+    for (const part of selectedParts) {
+      part.quantity = Number(part.quantity) - 1;
+      await part.save();
+    }
+
+    res.redirect("/builds/" + newBuild._id);
+  } catch (err) {
+    console.error("Create Build Error:", err);
+    res.redirect("/?message=" + encodeURIComponent("Error creating build."));
   }
-
-  build.status = status;
-  build.actualSalePrice = actualSalePrice;
-  build.componentsReturned = willBeReturned;
-
-  if (status === "Sold") {
-    build.actualProfit = Number(
-      (actualSalePrice - Number(build.cost)).toFixed(2)
-    );
-  } else {
-    build.actualProfit = null;
-  }
-
-  saveData(data);
-
-  res.redirect(
-    "/?message=" +
-    encodeURIComponent("Build updated successfully.")
-  );
 });
 
-// Delete a saved build
-router.post("/builds/:id/delete", (req, res) => {
-  const data = readData();
+// POST: Update Build Status & Sale Price (Protected)
+router.post("/builds/:id/update", requireAuth, async (req, res) => {
+  try {
+    const build = await Build.findById(req.params.id);
+    if (!build) return res.redirect("/");
 
-  const build = data.builds.find(
-    item => item.id === req.params.id
-  );
+    const status = req.body.status;
+    const allowedStatuses = ["In Stock", "Sold", "Returned"];
+    if (!allowedStatuses.includes(status)) return res.redirect("/");
 
-  if (!build) {
-    return res.redirect("/");
+    let actualSalePrice = null;
+    if (status === "Sold") {
+      actualSalePrice = Number(req.body.actualSalePrice);
+      if (
+        req.body.actualSalePrice === "" ||
+        !Number.isFinite(actualSalePrice) ||
+        actualSalePrice < 0
+      ) {
+        return res.redirect(
+          "/?message=" + encodeURIComponent("Enter a valid actual sale price.")
+        );
+      }
+    }
+
+    const wasReturned = build.componentsReturned === true;
+    const willBeReturned = status === "Returned";
+
+    // Restore parts to inventory if marked Returned
+    if (!wasReturned && willBeReturned) {
+      for (const part of build.parts) {
+        let item = await Item.findById(part.inventoryItemId);
+        if (item) {
+          item.quantity += 1;
+          await item.save();
+        } else {
+          await Item.create({
+            name: part.name,
+            category: part.category,
+            cost: part.cost,
+            quantity: 1,
+            condition: "Used"
+          });
+        }
+      }
+    }
+
+    // Re-deduct parts if reactivating a returned build
+    if (wasReturned && !willBeReturned) {
+      for (const part of build.parts) {
+        let item = await Item.findById(part.inventoryItemId);
+        if (!item || item.quantity < 1) {
+          return res.redirect(
+            "/?message=" + encodeURIComponent("Not enough inventory to reactivate this build.")
+          );
+        }
+        item.quantity -= 1;
+        await item.save();
+      }
+    }
+
+    build.status = status;
+    build.actualSalePrice = actualSalePrice;
+    build.componentsReturned = willBeReturned;
+    await build.save();
+
+    res.redirect("/?message=" + encodeURIComponent("Build updated successfully."));
+  } catch (err) {
+    console.error("Update Build Error:", err);
+    res.redirect("/?message=" + encodeURIComponent("Error updating build."));
   }
-
-  // If an unsold build is deleted, return its parts to inventory.
-  // Sold builds are not returned to stock.
-  if (
-    (build.status || "In Stock") === "In Stock" &&
-    !build.componentsReturned
-  ) {
-    restoreBuildParts(data, build);
-  }
-
-  data.builds = data.builds.filter(
-    item => item.id !== req.params.id
-  );
-
-  saveData(data);
-
-  res.redirect(
-    "/?message=" +
-    encodeURIComponent("Build deleted successfully.")
-  );
 });
 
-// View saved build and generate marketplace listing
-router.get("/builds/:id", (req, res) => {
-  const build = readData().builds.find(
-    item => item.id === req.params.id
-  );
+// POST: Delete Build (Protected)
+router.post("/builds/:id/delete", requireAuth, async (req, res) => {
+  try {
+    const build = await Build.findById(req.params.id);
+    if (!build) return res.redirect("/");
 
-  if (!build) {
-    return res.redirect("/");
+    // If unsold build is deleted, restore parts to inventory
+    if ((build.status || "In Stock") === "In Stock" && !build.componentsReturned) {
+      for (const part of build.parts) {
+        let item = await Item.findById(part.inventoryItemId);
+        if (item) {
+          item.quantity += 1;
+          await item.save();
+        } else {
+          await Item.create({
+            name: part.name,
+            category: part.category,
+            cost: part.cost,
+            quantity: 1,
+            condition: "Used"
+          });
+        }
+      }
+    }
+
+    await Build.findByIdAndDelete(req.params.id);
+    res.redirect("/?message=" + encodeURIComponent("Build deleted successfully."));
+  } catch (err) {
+    console.error("Delete Build Error:", err);
+    res.redirect("/?message=" + encodeURIComponent("Error deleting build."));
   }
+});
 
-  // Use actual newline characters, not literal backslash-n text.
-  const specs = build.parts
-    .map(part => `${part.category}: ${part.name}`)
-    .join("\n");
+// GET: View Saved Build & Marketplace Copy (Public Access)
+router.get("/builds/:id", async (req, res) => {
+  try {
+    const build = await Build.findById(req.params.id);
+    if (!build) return res.redirect("/");
 
-  const listing = `${build.name} - Gaming PC
+    const profit = build.askingPrice - build.cost;
+    const margin = build.askingPrice > 0 ? ((profit / build.askingPrice) * 100).toFixed(1) : 0;
+
+    const specs = build.parts
+      .map(part => `${part.category}: ${part.name}`)
+      .join("\n");
+
+    const listing = `${build.name} - Gaming PC
 
 Specifications:
 ${specs}
@@ -445,11 +412,19 @@ Estimated selling price: $${Number(build.askingPrice).toFixed(2)} CAD
 
 Complete PC build. Message for more information or to arrange a viewing.`;
 
-  res.render("build-detail", {
-    title: build.name,
-    build,
-    listing
-  });
+    res.render("build-detail", {
+      title: build.name,
+      build: {
+        ...build.toObject(),
+        profit,
+        margin
+      },
+      listing
+    });
+  } catch (err) {
+    console.error("View Build Error:", err);
+    res.redirect("/");
+  }
 });
 
 module.exports = router;

@@ -1,4 +1,40 @@
-<nav class="navbar navbar-expand-lg navbar-dark"><div class="container">
-<a class="navbar-brand d-flex align-items-center gap-2" href="/"><img src="/images/rigmanager-logo.svg" width="38" height="38" alt="RigManager logo"><span>RigManager</span></a>
-<div class="navbar-nav ms-auto flex-row gap-3"><a class="nav-link" href="/">Inventory</a><a class="nav-link" href="/builds/new">Build planner</a></div>
-</div></nav>
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+      <img src="/images/rigmanager-logo.svg" alt="RigManager Logo" width="30" height="30">
+      <span>RigManager</span>
+    </a>
+
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+
+    <div class="collapse navbar-collapse" id="navMenu">
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item">
+          <a class="nav-link" href="/">Dashboard</a>
+        </li>
+      </ul>
+
+      <ul class="navbar-nav ms-auto align-items-center">
+        <% if (user) { %>
+          <li class="nav-item me-3">
+            <span class="navbar-text text-warning fw-bold">
+              Welcome, <%= displayName %>
+            </span>
+          </li>
+          <li class="nav-item">
+            <a class="btn btn-sm btn-outline-light" href="/logout">Logout</a>
+          </li>
+        <% } else { %>
+          <li class="nav-item me-2">
+            <a class="nav-link" href="/login">Login</a>
+          </li>
+          <li class="nav-item">
+            <a class="btn btn-sm btn-orange" href="/register">Register</a>
+          </li>
+        <% } %>
+      </ul>
+    </div>
+  </div>
+</nav>

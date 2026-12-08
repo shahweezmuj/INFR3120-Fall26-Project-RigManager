@@ -1,0 +1,50 @@
+// SOURCE: Derived from register.ejs & Bootstrap Form Styling
+//
+<%- include("../partials/nav") %>
+
+<main class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+      <div class="panel shadow-sm">
+        <div class="eyebrow mb-2">NEW ACCOUNT</div>
+        <h2 class="mb-4">Create Your Profile</h2>
+
+        <% if (messages && messages.length > 0) { %>
+          <div class="alert alert-danger"><%= messages %></div>
+        <% } %>
+
+        <form action="/register" method="POST">
+          <div class="mb-3">
+            <label class="form-label">Username</label>
+            <input type="text" name="username" class="form-control" required placeholder="Choose a username">
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label">Display Name</label>
+            <input type="text" name="displayName" class="form-control" required placeholder="e.g. Alex Tech">
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label">Email Address</label>
+            <input type="email" name="email" class="form-control" placeholder="name@example.com">
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label">Password</label>
+            <input type="password" name="password" class="form-control" required placeholder="Choose a secure password">
+          </div>
+
+          <div class="d-grid gap-2 mt-4">
+            <button type="submit" class="btn btn-orange">Register Account</button>
+          </div>
+        </form>
+
+        <p class="text-secondary text-center mt-3 mb-0">
+          Already have an account? <a href="/login">Login here</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<%- include("../partials/footer") %>
