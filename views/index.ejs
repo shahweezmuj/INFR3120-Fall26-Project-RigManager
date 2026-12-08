@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,13 +40,19 @@
                     estimate resale profit, and prepare marketplace listings.
                 </p>
 
-                <a class="btn btn-orange btn-lg me-2" href="#add-item">
-                    + Add inventory item
-                </a>
+                <% if (user) { %>
+                    <a class="btn btn-orange btn-lg me-2" href="#add-item">
+                        + Add inventory item
+                    </a>
 
-                <a class="btn btn-outline-light btn-lg" href="/builds/new">
-                    Create a PC build
-                </a>
+                    <a class="btn btn-outline-light btn-lg" href="/builds/new">
+                        Create a PC build
+                    </a>
+                <% } else { %>
+                    <p class="text-warning small mb-0">
+                        Log in to add inventory, assemble builds, and manage stock.
+                    </p>
+                <% } %>
 
             </div>
 
@@ -66,11 +71,12 @@
     </section>
 
 
-    <!-- SUCCESS / ERROR MESSAGE -->
+    <!-- SUCCESS / ERROR / FLASH MESSAGE -->
     <% if (message) { %>
 
-        <div class="alert alert-info">
+        <div class="alert alert-info alert-dismissible fade show" role="alert">
             <%= message %>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
 
     <% } %>
@@ -124,7 +130,8 @@
     </section>
 
 
-    <!-- ADD INVENTORY -->
+    <!-- ADD INVENTORY (Visible Only to Authenticated Users) -->
+    <% if (user) { %>
     <section class="panel mb-4" id="add-item">
 
         <div class="section-heading">
@@ -257,6 +264,7 @@
         </form>
 
     </section>
+    <% } %>
 
 
     <!-- CURRENT INVENTORY -->
@@ -284,7 +292,7 @@
         <% if (!items.length) { %>
 
             <p class="text-secondary">
-                Your inventory is empty. Add your first component above.
+                Your inventory is empty. <% if (user) { %>Add your first component above.<% } else { %><a href="/login">Login</a> to add components.<% } %>
             </p>
 
         <% } else { %>
@@ -296,13 +304,23 @@
                     <thead>
 
                         <tr>
+
                             <th>Component</th>
+
                             <th>Category</th>
+
                             <th>Condition</th>
+
                             <th>Unit cost</th>
+
                             <th>Qty</th>
+
                             <th>Stock value</th>
-                            <th></th>
+
+                            <% if (user) { %>
+                                <th>Actions</th>
+                            <% } %>
+
                         </tr>
 
                     </thead>
@@ -327,28 +345,37 @@
                                 </td>
 
                                 <td>
+
                                     <%= item.condition %>
+
                                 </td>
 
                                 <td>
+
                                     $<%= Number(item.cost).toFixed(2) %>
+
                                 </td>
 
                                 <td>
+
                                     <%= item.quantity %>
+
                                 </td>
 
                                 <td>
+
                                     $<%= (
                                         Number(item.cost) *
                                         Number(item.quantity)
                                     ).toFixed(2) %>
+
                                 </td>
 
+                                <% if (user) { %>
                                 <td>
 
                                     <form
-                                        action="/inventory/<%= item.id %>/delete"
+                                        action="/inventory/<%= item._id %>/delete"
                                         method="POST"
                                         onsubmit="return confirm('Remove this inventory item?')"
                                     >
@@ -360,6 +387,8 @@
                                     </form>
 
                                 </td>
+
+                                <% } %>
 
                             </tr>
 
@@ -377,6 +406,7 @@
 
 
     <!-- BUILD MANAGER -->
+
     <section class="panel mt-4">
 
         <div class="section-heading">
@@ -395,9 +425,11 @@
 
             </div>
 
-            <a href="/builds/new" class="btn btn-orange">
-                + New Build
-            </a>
+            <% if (user) { %>
+                <a href="/builds/new" class="btn btn-orange">
+                    + New Build
+                </a>
+            <% } %>
 
         </div>
 
@@ -405,13 +437,14 @@
         <% if (!builds.length) { %>
 
             <p class="text-secondary">
-                No builds available yet. Create your first PC build to get started.
+                No builds available yet. <% if (user) { %>Create your first PC build to get started.<% } else { %><a href="/login">Login</a> to assemble a PC build.<% } %>
             </p>
 
         <% } else { %>
 
 
             <!-- BUILD MANAGER TABLE -->
+
             <div class="table-responsive">
 
                 <table class="table align-middle">
@@ -421,12 +454,20 @@
                         <tr>
 
                             <th>PC Build</th>
+
                             <th>Build Cost</th>
+
                             <th>Expected Price</th>
+
                             <th>Status</th>
+
                             <th>Actual Sale Price</th>
+
                             <th>Profit</th>
-                            <th>Manage</th>
+
+                            <% if (user) { %>
+                                <th>Manage</th>
+                            <% } %>
 
                         </tr>
 
@@ -440,6 +481,7 @@
                             <tr>
 
                                 <!-- BUILD NAME -->
+
                                 <td>
 
                                     <strong>
@@ -449,7 +491,7 @@
                                     <br>
 
                                     <a
-                                        href="/builds/<%= build.id %>"
+                                        href="/builds/<%= build._id %>"
                                         class="small"
                                     >
                                         View listing
@@ -459,18 +501,25 @@
 
 
                                 <!-- BUILD COST -->
+
                                 <td>
+
                                     $<%= Number(build.cost).toFixed(2) %>
+
                                 </td>
 
 
                                 <!-- EXPECTED PRICE -->
+
                                 <td>
+
                                     $<%= Number(build.askingPrice).toFixed(2) %>
+
                                 </td>
 
 
                                 <!-- BUILD STATUS -->
+
                                 <td>
 
                                     <% const status = build.status || "In Stock"; %>
@@ -499,6 +548,7 @@
 
 
                                 <!-- ACTUAL SALE PRICE -->
+
                                 <td>
 
                                     <% if (status === "Sold" && build.actualSalePrice !== null && build.actualSalePrice !== undefined) { %>
@@ -515,13 +565,16 @@
 
 
                                 <!-- PROFIT -->
+
                                 <td>
 
                                     <% if (status === "Sold") { %>
 
-                                        <span class="<%= Number(build.actualProfit) >= 0 ? 'profit' : 'loss' %>">
+                                        <% const actualProfit = build.actualSalePrice !== null && build.actualSalePrice !== undefined ? Number(build.actualSalePrice) - Number(build.cost) : 0; %>
 
-                                            $<%= Number(build.actualProfit || 0).toFixed(2) %>
+                                        <span class="<%= actualProfit >= 0 ? 'profit' : 'loss' %>">
+
+                                            $<%= actualProfit.toFixed(2) %>
 
                                         </span>
 
@@ -531,9 +584,11 @@
 
                                     <% } else { %>
 
-                                        <span class="<%= Number(build.profit) >= 0 ? 'profit' : 'loss' %>">
+                                        <% const estProfit = Number(build.askingPrice) - Number(build.cost); %>
 
-                                            $<%= Number(build.profit).toFixed(2) %>
+                                        <span class="<%= estProfit >= 0 ? 'profit' : 'loss' %>">
+
+                                            $<%= estProfit.toFixed(2) %>
 
                                         </span>
 
@@ -542,13 +597,15 @@
                                 </td>
 
 
-                                <!-- MANAGE BUILD -->
+                                <!-- MANAGE BUILD (Visible Only to Authenticated Users) -->
+
+                                <% if (user) { %>
                                 <td>
 
                                     <div style="min-width: 180px;">
 
                                         <form
-                                            action="/builds/<%= build.id %>/update"
+                                            action="/builds/<%= build._id %>/update"
                                             method="POST"
                                             class="d-flex flex-column gap-2"
                                         >
@@ -604,8 +661,9 @@
 
 
                                         <!-- DELETE BUILD -->
+
                                         <form
-                                            action="/builds/<%= build.id %>/delete"
+                                            action="/builds/<%= build._id %>/delete"
                                             method="POST"
                                             class="mt-2"
                                             onsubmit="return confirm('Are you sure you want to delete this build?')"
@@ -623,6 +681,7 @@
                                     </div>
 
                                 </td>
+                                <% } %>
 
                             </tr>
 
@@ -643,4 +702,5 @@
 <%- include("partials/footer") %>
 
 </body>
+
 </html>
