@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 // SOURCE: Derived from CRUD_Part-1 and MongoDB Cloud Deployment
+=======
+// SOURCE: Derived from CRUD_Part-1 and MongoDB Cloud Deployment.pdf
+>>>>>>> 3f5995cb694648a2774144e4d43485be8187cc2d
 //
 
 const mongoose = require('mongoose');
